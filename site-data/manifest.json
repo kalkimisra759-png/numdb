@@ -1,0 +1,61 @@
+{
+ "total": 15271963,
+ "parts": [
+  {
+   "file": "site-data/part00.parquet",
+   "min": 6019190427,
+   "max": 9290672569,
+   "bytes": 55101493,
+   "rows": 1908996
+  },
+  {
+   "file": "site-data/part01.parquet",
+   "min": 9290672589,
+   "max": 9431325576,
+   "bytes": 47947512,
+   "rows": 1908996
+  },
+  {
+   "file": "site-data/part02.parquet",
+   "min": 9431325577,
+   "max": 9811027770,
+   "bytes": 51409626,
+   "rows": 1908996
+  },
+  {
+   "file": "site-data/part03.parquet",
+   "min": 9811027771,
+   "max": 9839982362,
+   "bytes": 43864647,
+   "rows": 1908996
+  },
+  {
+   "file": "site-data/part04.parquet",
+   "min": 9839982364,
+   "max": 9880285056,
+   "bytes": 42630793,
+   "rows": 1908996
+  },
+  {
+   "file": "site-data/part05.parquet",
+   "min": 9880285057,
+   "max": 9910339842,
+   "bytes": 44212686,
+   "rows": 1908996
+  },
+  {
+   "file": "site-data/part06.parquet",
+   "min": 9910339845,
+   "max": 9935946348,
+   "bytes": 33856619,
+   "rows": 1908996
+  },
+  {
+   "file": "site-data/part07.parquet",
+   "min": 9935946350,
+   "max": 9999999998,
+   "bytes": 49940238,
+   "rows": 1908991
+  }
+ ]
+}
