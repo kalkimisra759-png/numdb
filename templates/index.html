@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>numdb &mdash; mobile database search</title>
+<style>
+  :root { --bg:#0f1420; --panel:#171e2f; --line:#26304a; --txt:#e8edf7; --dim:#8b97b3; --acc:#4f9dff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif; }
+  header { padding:28px 20px 10px; text-align:center; }
+  h1 { margin:0 0 4px; font-size:28px; letter-spacing:.5px; }
+  h1 span { color:var(--acc); }
+  .sub { color:var(--dim); font-size:13px; }
+  .wrap { max-width:1100px; margin:0 auto; padding:10px 20px 60px; }
+  .searchbar { display:flex; gap:10px; margin:18px 0 8px; }
+  .searchbar input { flex:1; padding:13px 16px; border-radius:10px; border:1px solid var(--line);
+    background:var(--panel); color:var(--txt); font-size:16px; outline:none; }
+  .searchbar input:focus { border-color:var(--acc); }
+  .searchbar button { padding:13px 22px; border-radius:10px; border:0; background:var(--acc); color:#08101f;
+    font-weight:700; font-size:15px; cursor:pointer; }
+  .meta { color:var(--dim); font-size:13px; margin:6px 2px 16px; min-height:18px; }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border-radius:12px; overflow:hidden; }
+  th,td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); font-size:13.5px; vertical-align:top; }
+  th { color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.4px; font-size:11px; }
+  tr:last-child td { border-bottom:0; }
+  tbody tr { cursor:pointer; }
+  tbody tr:hover { background:#1d2740; }
+  td.num { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  td.addr { color:var(--dim); max-width:340px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .empty td { text-align:center; color:var(--dim); padding:30px; }
+  .pager { display:flex; justify-content:center; align-items:center; gap:14px; margin:18px 0; }
+  .pager button { background:var(--panel); color:var(--txt); border:1px solid var(--line); padding:8px 16px;
+    border-radius:8px; cursor:pointer; }
+  .pager button:disabled { opacity:.35; cursor:default; }
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; align-items:center; justify-content:center; padding:20px; }
+  .modal.open { display:flex; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; max-width:720px; width:100%;
+    max-height:80vh; overflow:auto; padding:22px 26px; }
+  .card h2 { margin:0 0 14px; font-size:18px; }
+  .card dl { display:grid; grid-template-columns:170px 1fr; gap:8px 14px; margin:0; }
+  .card dt { color:var(--dim); font-size:12.5px; }
+  .card dd { margin:0; font-size:13.5px; word-break:break-word; }
+  .close { float:right; background:none; border:0; color:var(--dim); font-size:22px; cursor:pointer; }
+  footer { text-align:center; color:var(--dim); font-size:12px; padding:20px; }
+  a { color:var(--acc); text-decoration:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>num<span>db</span></h1>
+  <div class="sub">Arranged mobile number database &mdash; <span id="total">...</span> records</div>
+</header>
+<div class="wrap">
+  <div class="searchbar">
+    <input id="q" placeholder="Search mobile number, name, email, address, city, state, pincode..." autofocus>
+    <button id="go">Search</button>
+  </div>
+  <div class="meta" id="meta"></div>
+  <table>
+    <thead>
+      <tr><th>#</th><th>Mobile</th><th>Name</th><th>City</th><th>Address</th></tr>
+    </thead>
+    <tbody id="rows"><tr class="empty"><td colspan="5">Loading...</td></tr></tbody>
+  </table>
+  <div class="pager">
+    <button id="prev" disabled>&larr; Prev</button>
+    <span id="pinfo" class="sub"></span>
+    <button id="next" disabled>Next &rarr;</button>
+  </div>
+</div>
+<div class="modal" id="modal">
+  <div class="card">
+    <button class="close" id="close">&times;</button>
+    <h2 id="mtitle">Record</h2>
+    <dl id="mbody"></dl>
+  </div>
+</div>
+<footer>numdb &middot; search API: <code>/api/search?q=...</code> &middot; stats: <code>/api/stats</code></footer>
+
+<script>
+const $ = id => document.getElementById(id);
+let page = 1, pages = 1, current = null;
+
+async function stats() {
+  try {
+    const r = await fetch('/api/stats');
+    const j = await r.json();
+    $('total').textContent = j.records.toLocaleString();
+  } catch (e) { $('total').textContent = '?'; }
+}
+
+async function run(p) {
+  page = p;
+  const q = $('q').value.trim();
+  $('meta').textContent = 'Searching...';
+  const t0 = performance.now();
+  const r = await fetch(`/api/search?q=${encodeURIComponent(q)}&page=${page}`);
+  const j = await r.json();
+  const ms = Math.round(performance.now() - t0);
+  current = j;
+  pages = j.pages || 1;
+  $('meta').textContent = j.query
+      ? `${j.total.toLocaleString()} match${j.total === 1 ? '' : 'es'} for "${j.query}" (${ms} ms)`
+      : `${j.total.toLocaleString()} records (${ms} ms)`;
+  const tb = $('rows');
+  tb.innerHTML = '';
+  if (!j.results.length) {
+    tb.innerHTML = '<tr class="empty"><td colspan="5">No records found.</td></tr>';
+  }
+  for (const rec of j.results) {
+    const tr = document.createElement('tr');
+    tr.onclick = () => show(rec);
+    const cells = [
+      rec['S.No'],
+      rec['Mobile Number'],
+      rec['Name'] || '',
+      rec['City'] || '',
+      rec['Address'] || ''
+    ];
+    cells.forEach((v, i) => {
+      const td = document.createElement('td');
+      td.textContent = v;
+      if (i === 1) td.className = 'num';
+      if (i === 4) td.className = 'addr';
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  }
+  $('pinfo').textContent = `page ${page} / ${pages}`;
+  $('prev').disabled = page <= 1;
+  $('next').disabled = page >= pages;
+}
+
+function show(rec) {
+  $('mtitle').textContent = `Record #${rec['S.No']} - ${rec['Mobile Number']}`;
+  const dl = $('mbody');
+  dl.innerHTML = '';
+  for (const [k, v] of Object.entries(rec)) {
+    const dt = document.createElement('dt'); dt.textContent = k;
+    const dd = document.createElement('dd'); dd.textContent = (v === null || v === '') ? '-' : v;
+    dl.append(dt, dd);
+  }
+  $('modal').classList.add('open');
+}
+
+$('go').onclick = () => run(1);
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') run(1); });
+$('prev').onclick = () => run(Math.max(1, page - 1));
+$('next').onclick = () => run(Math.min(pages, page + 1));
+$('close').onclick = () => $('modal').classList.remove('open');
+$('modal').addEventListener('click', e => { if (e.target === $('modal')) $('modal').classList.remove('open'); });
+
+stats();
+run(1);
+</script>
+</body>
+</html>
