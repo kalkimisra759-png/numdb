@@ -12,9 +12,10 @@ Arranged mobile number database built from "91. Mobile Number Database Part 1".
 
 ## Files
 
-The full Excel workbook (**Mobile_Database_Arranged.xlsx**, 822 MB, 15 sheets)
-is attached to the [Releases](../../releases) page, because GitHub rejects files
-larger than 100 MB in the repository tree.
-
+- `InvalidrecordsPart1.xlsx` - the 711,003 invalid numbers, with source file
 - `Removed_Summary_Per_File.csv` - per-source-file breakdown (kept / duplicates / bare ranges / invalid)
 - `*.py` - the processing pipeline used to build the dataset
+
+The full Excel workbook (**part1numdb.xlsx**, 822 MB, 15 sheets, all 15,271,963 records)
+is attached to the [Releases](../../releases) page, because GitHub rejects files
+larger than 100 MB in the repository tree.
