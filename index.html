@@ -81,8 +81,6 @@
 </footer>
 
 <script type="module">
-import * as duckdb from './vendor/duckdb-browser.js';
-
 const $ = id => document.getElementById(id);
 const DATA = 'site-data/';
 const LIMIT = 101;
@@ -92,6 +90,9 @@ function setMeta(text, isErr) {
   $('meta').textContent = text;
   $('meta').className = 'meta' + (isErr ? ' err' : '');
 }
+
+window.addEventListener('error', e => setMeta('Error: ' + (e.message || 'script error'), true));
+window.addEventListener('unhandledrejection', e => setMeta('Error: ' + (e.reason && e.reason.message ? e.reason.message : e.reason), true));
 
 function esc(s) { return String(s).replace(/'/g, "''"); }
 
@@ -139,8 +140,7 @@ async function search() {
   try {
     const res = await conn.query(buildSQL(q));
     const rows = res.toArray().map(r => r.toJSON ? r.toJSON() : Object.fromEntries(r));
-    const ms = Math.round(performance.now() - t0);
-    render(rows, q, ms);
+    render(rows, q, Math.round(performance.now() - t0));
   } catch (e) {
     setMeta('Search error: ' + e.message, true);
   } finally {
@@ -187,36 +187,6 @@ function show(rec) {
   $('modal').classList.add('open');
 }
 
-async function init() {
-  try {
-    const bundles = {
-      mvp: {
-        mainModule: new URL('vendor/duckdb-mvp.wasm', document.baseURI).href,
-        mainWorker: new URL('vendor/duckdb-browser-mvp.worker.js', document.baseURI).href,
-      }
-    };
-    const bundle = await duckdb.selectBundle(bundles);
-    const workerUrl = URL.createObjectURL(new Blob([`importScripts("${bundle.mainWorker}");`], { type: 'text/javascript' }));
-    const worker = new Worker(workerUrl);
-    db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), worker);
-    await db.instantiate(bundle.mainModule, null);
-
-    manifest = await (await fetch(DATA + 'manifest.json')).json();
-    $('total').textContent = (manifest.total || 0).toLocaleString();
-    for (const p of manifest.parts) {
-      const name = p.file.split('/').pop();
-      await db.registerFileURL(name, new URL(p.file, document.baseURI).href, duckdb.DuckDBDataProtocol.HTTP, false);
-    }
-    conn = await db.connect();
-    setMeta('Ready - type a phone number, name, email, city or address.');
-    $('go').disabled = false;
-    search();
-  } catch (e) {
-    setMeta('Failed to start: ' + e.message, true);
-    console.error(e);
-  }
-}
-
 const examples = ['9987567490', 'A Sridharan', 'Mumbai', 'gmail.com', '462003'];
 for (const ex of examples) {
   const b = document.createElement('span');
@@ -230,7 +200,46 @@ $('q').addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
 $('close').onclick = () => $('modal').classList.remove('open');
 $('modal').addEventListener('click', e => { if (e.target === $('modal')) $('modal').classList.remove('open'); });
 
-init();
+try {
+  setMeta('Loading DuckDB-WASM module...');
+  const duckdb = await import('./vendor/duckdb-browser.js');
+
+  setMeta('Selecting engine bundle...');
+  const bundles = {
+    mvp: {
+      mainModule: new URL('vendor/duckdb-mvp.wasm', document.baseURI).href,
+      mainWorker: new URL('vendor/duckdb-browser-mvp.worker.js', document.baseURI).href,
+    }
+  };
+  const bundle = await duckdb.selectBundle(bundles);
+
+  setMeta('Starting engine worker...');
+  const workerUrl = URL.createObjectURL(new Blob([`importScripts("${bundle.mainWorker}");`], { type: 'text/javascript' }));
+  const worker = new Worker(workerUrl);
+  worker.addEventListener('error', ev => setMeta('Worker error: ' + (ev.message || 'failed to load engine worker'), true));
+  db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), worker);
+
+  setMeta('Instantiating engine (downloading wasm)...');
+  await db.instantiate(bundle.mainModule, null);
+
+  setMeta('Loading data index...');
+  manifest = await (await fetch(DATA + 'manifest.json')).json();
+  $('total').textContent = (manifest.total || 0).toLocaleString();
+
+  setMeta('Registering data files...');
+  for (const p of manifest.parts) {
+    const name = p.file.split('/').pop();
+    await db.registerFileURL(name, new URL(p.file, document.baseURI).href, duckdb.DuckDBDataProtocol.HTTP, false);
+  }
+
+  conn = await db.connect();
+  setMeta('Ready - type a phone number, name, email, city or address.');
+  $('go').disabled = false;
+  search();
+} catch (e) {
+  setMeta('Failed to start: ' + (e && (e.message || String(e))), true);
+  console.error(e);
+}
 </script>
 </body>
 </html>
