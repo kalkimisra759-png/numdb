@@ -20,12 +20,16 @@
   .searchbar button { padding:13px 22px; border-radius:10px; border:0; background:var(--acc); color:#08101f;
     font-weight:700; font-size:15px; cursor:pointer; }
   .searchbar button:disabled { opacity:.5; cursor:default; }
+  .modes { display:flex; gap:18px; margin:0 0 10px; font-size:13.5px; color:var(--dim); }
+  .modes label { cursor:pointer; display:flex; align-items:center; gap:6px; }
+  .modes input { accent-color:var(--acc); }
   .chips { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 10px; }
   .chip { background:var(--panel); border:1px solid var(--line); color:var(--dim); border-radius:999px;
     padding:4px 12px; font-size:12.5px; cursor:pointer; }
   .chip:hover { color:var(--txt); border-color:var(--acc); }
   .meta { color:var(--dim); font-size:13px; margin:6px 2px 16px; min-height:18px; }
   .meta.err { color:var(--err); }
+  #shardinfo { font-size:11.5px; margin-top:-10px; word-break:break-word; }
   table { width:100%; border-collapse:collapse; background:var(--panel); border-radius:12px; overflow:hidden; }
   th,td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); font-size:13.5px; vertical-align:top; }
   th { color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.4px; font-size:11px; }
@@ -33,7 +37,7 @@
   tbody tr { cursor:pointer; }
   tbody tr:hover { background:#1d2740; }
   td.num { white-space:nowrap; font-variant-numeric:tabular-nums; }
-  td.addr { color:var(--dim); max-width:340px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  td.addr { color:var(--dim); max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .empty td { text-align:center; color:var(--dim); padding:30px; }
   .modal { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; align-items:center; justify-content:center; padding:20px; }
   .modal.open { display:flex; }
@@ -56,17 +60,25 @@
 </header>
 <div class="wrap">
   <div class="searchbar">
-    <input id="q" placeholder="Search mobile number, name, email, address, city, state, pincode..." autofocus>
+    <input id="q" placeholder="Enter a mobile number..." inputmode="numeric" autofocus>
     <button id="go" disabled>Search</button>
+  </div>
+  <div class="modes">
+    <label><input type="radio" name="mode" value="number" checked> Number search</label>
+    <label><input type="radio" name="mode" value="all"> Everything</label>
   </div>
   <div class="chips" id="chips"></div>
   <div class="meta" id="meta">Loading database engine...</div>
+  <div class="meta" id="shardinfo"></div>
   <table>
     <thead>
-      <tr><th>#</th><th>Mobile</th><th>Name</th><th>City</th><th>Address</th></tr>
+      <tr><th>#</th><th>Mobile</th><th>Name</th><th>City</th><th>Email</th><th>Address</th></tr>
     </thead>
-    <tbody id="rows"><tr class="empty"><td colspan="5">Loading...</td></tr></tbody>
+    <tbody id="rows"><tr class="empty"><td colspan="6">Loading...</td></tr></tbody>
   </table>
+  <div style="text-align:center;margin:16px 0">
+    <button id="more" style="display:none;background:var(--panel);color:var(--txt);border:1px solid var(--line);padding:9px 20px;border-radius:9px;cursor:pointer">Load more results</button>
+  </div>
 </div>
 <div class="modal" id="modal">
   <div class="card">
@@ -83,8 +95,10 @@
 <script type="module">
 const $ = id => document.getElementById(id);
 const DATA = 'site-data/';
-const LIMIT = 101;
+const ALL_COLS = '"S.No","Mobile Number","Name","City","State/Circle","Pincode","Address","Email","Operator","Connection Type","Source File"';
 let db = null, conn = null, manifest = null;
+let perShard = 101;
+let last = null;
 
 function setMeta(text, isErr) {
   $('meta').textContent = text;
@@ -94,53 +108,71 @@ function setMeta(text, isErr) {
 window.addEventListener('error', e => setMeta('Error: ' + (e.message || 'script error'), true));
 window.addEventListener('unhandledrejection', e => setMeta('Error: ' + (e.reason && e.reason.message ? e.reason.message : e.reason), true));
 
-function esc(s) { return String(s).replace(/'/g, "''"); }
+const getMode = () => document.querySelector('input[name="mode"]:checked').value;
+const esc = s => String(s).replace(/'/g, "''");
 
-function sqlFiles(parts) {
-  return '[' + parts.map(p => `'${p.file.split('/').pop()}'`).join(', ') + ']';
+function partsFor(q, mode) {
+  if (!/^\d+$/.test(q)) return manifest.parts;
+  if (mode === 'number' && q.length >= 3) {
+    const lo = Number(q.padEnd(10, '0')), hi = Number(q.padEnd(10, '9'));
+    return manifest.parts.filter(p => p.max >= lo && p.min <= hi);
+  }
+  if (q.length === 10) {
+    const v = Number(q);
+    const hit = manifest.parts.filter(p => p.max >= v && p.min <= v);
+    return hit.length ? hit : manifest.parts;
+  }
+  return manifest.parts;
 }
 
-function partsFor(q) {
-  if (!/^\d{10}$/.test(q)) return manifest.parts;
-  const v = Number(q);
-  const hit = manifest.parts.filter(p => p.max >= v && p.min <= v);
-  return hit.length ? hit : manifest.parts;
-}
-
-function buildSQL(q) {
-  const parts = partsFor(q);
+function buildShardSQL(file, q, mode, limit) {
   let where = '', order = '';
   if (q) {
     const e = esc(q), like = `'%${e}%'`;
     const cond = [];
     if (/^\d+$/.test(q)) {
       cond.push(`"Mobile Number"::VARCHAR LIKE '${e}%'`);
-      cond.push(`"Pincode"::VARCHAR = '${e}'`);
       if (q.length <= 10) {
         cond.push(`"Mobile Number" BETWEEN ${Number(q.padEnd(10, '0'))} AND ${Number(q.padEnd(10, '9'))}`);
       }
+      if (mode === 'all') cond.push(`"Pincode"::VARCHAR = '${e}'`);
       order = 'ORDER BY "Mobile Number"';
     }
-    for (const col of ['Name', 'Email', 'Address', 'City', '"State/Circle"']) {
-      cond.push(`${col} ILIKE ${like}`);
+    if (mode === 'all') {
+      for (const col of ['Name', 'Email', 'Address', 'City', '"State/Circle"']) {
+        cond.push(`${col} ILIKE ${like}`);
+      }
     }
     where = 'WHERE (' + cond.join(' OR ') + ')';
   }
-  return `SELECT "S.No","Mobile Number","Name","City","State/Circle","Pincode","Address","Email","Operator","Connection Type","Source File"
-          FROM read_parquet(${sqlFiles(parts)}) ${where} ${order} LIMIT ${LIMIT}`;
+  return `SELECT ${ALL_COLS} FROM read_parquet('${file}') ${where} ${order} LIMIT ${limit}`;
 }
 
-async function search() {
+async function queryShard(part, q, mode, limit) {
+  const name = part.file.split('/').pop();
+  const t0 = performance.now();
+  const res = await conn.query(buildShardSQL(name, q, mode, limit));
+  const rows = res.toArray().map(r => (r.toJSON ? r.toJSON() : Object.fromEntries(r)));
+  return { name, rows, ms: Math.round(performance.now() - t0), capped: rows.length >= limit };
+}
+
+async function runSearch(q, mode) {
   if (!conn) return;
-  const q = $('q').value.trim();
+  const parts = partsFor(q, mode);
   const btn = $('go');
   btn.disabled = true;
-  setMeta('Searching...');
+  $('more').style.display = 'none';
+  if (!parts.length) {
+    $('shardinfo').textContent = '';
+    render([], q, 0);
+    btn.disabled = false;
+    return;
+  }
+  setMeta(`Searching ${parts.length} file${parts.length === 1 ? '' : 's'} in parallel...`);
   const t0 = performance.now();
   try {
-    const res = await conn.query(buildSQL(q));
-    const rows = res.toArray().map(r => r.toJSON ? r.toJSON() : Object.fromEntries(r));
-    render(rows, q, Math.round(performance.now() - t0));
+    const shards = await Promise.all(parts.map(p => queryShard(p, q, mode, perShard)));
+    render(shards, q, Math.round(performance.now() - t0));
   } catch (e) {
     setMeta('Search error: ' + e.message, true);
   } finally {
@@ -148,31 +180,35 @@ async function search() {
   }
 }
 
-function render(rows, q, ms) {
-  const more = rows.length >= LIMIT;
-  const shown = rows.slice(0, 100);
+function render(shards, q, ms) {
+  const rows = shards.flatMap(s => s.rows).sort((a, b) => a['S.No'] - b['S.No']);
+  const capped = shards.some(s => s.capped);
+  $('shardinfo').textContent = shards.length
+    ? 'files searched in parallel: ' + shards.map(s => `${s.name} ${s.capped ? s.rows.length - 1 + '+' : s.rows.length} (${s.ms} ms)`).join('  ·  ')
+    : '';
   setMeta(q
-    ? `${shown.length}${more ? '+' : ''} match${shown.length === 1 ? '' : 'es'} for "${q}" (${ms} ms)`
-    : `${shown.length}${more ? '+' : ''} records shown (${ms} ms)`);
+    ? `${rows.length}${capped ? '+' : ''} result${rows.length === 1 ? '' : 's'} for "${q}" (${ms} ms)`
+    : `${rows.length}${capped ? '+' : ''} records shown (${ms} ms)`);
   const tb = $('rows');
   tb.innerHTML = '';
-  if (!shown.length) {
-    tb.innerHTML = '<tr class="empty"><td colspan="5">No records found.</td></tr>';
+  if (!rows.length) {
+    tb.innerHTML = '<tr class="empty"><td colspan="6">No records found.</td></tr>';
     return;
   }
-  for (const rec of shown) {
+  for (const rec of rows) {
     const tr = document.createElement('tr');
     tr.onclick = () => show(rec);
-    [rec['S.No'], rec['Mobile Number'], rec['Name'] || '', rec['City'] || '', rec['Address'] || '']
+    [rec['S.No'], rec['Mobile Number'], rec['Name'] || '', rec['City'] || '', rec['Email'] || '', rec['Address'] || '']
       .forEach((v, i) => {
         const td = document.createElement('td');
         td.textContent = v;
         if (i === 1) td.className = 'num';
-        if (i === 4) td.className = 'addr';
+        if (i === 5) td.className = 'addr';
         tr.appendChild(td);
       });
     tb.appendChild(tr);
   }
+  $('more').style.display = capped ? 'inline-block' : 'none';
 }
 
 function show(rec) {
@@ -187,16 +223,39 @@ function show(rec) {
   $('modal').classList.add('open');
 }
 
-const examples = ['9987567490', 'A Sridharan', 'Mumbai', 'gmail.com', '462003'];
+const examples = ['9987567490', '9845', 'A Sridharan', 'Mumbai', 'gmail.com'];
 for (const ex of examples) {
   const b = document.createElement('span');
   b.className = 'chip';
   b.textContent = ex;
-  b.onclick = () => { $('q').value = ex; search(); };
+  b.onclick = () => {
+    if (/^\d+$/.test(ex)) document.querySelector('input[name="mode"][value="number"]').checked = true;
+    else document.querySelector('input[name="mode"][value="all"]').checked = true;
+    $('q').value = ex;
+    syncMode();
+    search();
+  };
   $('chips').appendChild(b);
 }
+
+function syncMode() {
+  const numberMode = getMode() === 'number';
+  $('q').placeholder = numberMode ? 'Enter a mobile number...' : 'Search name, email, address, city, state, pincode...';
+  if (numberMode) $('q').value = $('q').value.replace(/\D+/g, '');
+}
+
+function search() {
+  perShard = 101;
+  const q = $('q').value.trim(), mode = getMode();
+  last = { q, mode };
+  runSearch(q, mode);
+}
+
+document.querySelectorAll('input[name="mode"]').forEach(r => r.addEventListener('change', syncMode));
+$('q').addEventListener('input', () => { if (getMode() === 'number') $('q').value = $('q').value.replace(/\D+/g, ''); });
 $('go').onclick = search;
 $('q').addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
+$('more').onclick = () => { perShard += 200; runSearch(last.q, last.mode); };
 $('close').onclick = () => $('modal').classList.remove('open');
 $('modal').addEventListener('click', e => { if (e.target === $('modal')) $('modal').classList.remove('open'); });
 
@@ -233,7 +292,7 @@ try {
   }
 
   conn = await db.connect();
-  setMeta('Ready - type a phone number, name, email, city or address.');
+  setMeta('Ready - enter a mobile number or switch to Everything.');
   $('go').disabled = false;
   search();
 } catch (e) {
