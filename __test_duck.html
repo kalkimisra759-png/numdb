@@ -1,0 +1,4 @@
+<!DOCTYPE html><title>before</title>
+<script type="module">
+import('./vendor/duckdb-browser.js').then(m => document.title = 'ok exports=' + Object.keys(m).length).catch(e => document.title = 'ERR ' + (e && e.message));
+</script>
